@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 import numpy as np
 import SimpleITK as sitk
 
 from scipy import ndimage
 import slicer
-from slicer import vtkMRMLScalarVolumeNode
+
+if TYPE_CHECKING:
+    from slicer import vtkMRMLScalarVolumeNode
 
 from SeptumAnnotatorLib.labels import REQUIRED_STRUCTURES, loadLabelConfig
 from SeptumAnnotatorLib.seed import convexHullMask
@@ -94,17 +97,22 @@ class CaseData:
         """Átnevezi a szegmenseket a label config alapján; {név: segment_id} szótárt ad vissza."""
         segment_ids = {}
         segmentation = self.segmentation.GetSegmentation()
+        print(f"Number of segments: {segmentation.GetNumberOfSegments()}") # 7
         for i in range(segmentation.GetNumberOfSegments()):
             segment_id = segmentation.GetNthSegmentID(i)
+            print(f"segment_id: {segment_id}")                             # Segment_1
             segment = segmentation.GetSegment(segment_id)
-            name = self.label_config.get(segment.GetLabelValue())
+            print(f"segment label value: {segment.GetLabelValue()}")       # 1
+            name = self.label_config.get(segment.GetLabelValue())          # rv
+            print(f"name: {name}")
             if name is not None:
                 segment.SetName(name)
                 segment_ids[name] = segment_id
+                print(f"Name: {name} - id: {segment_id}")                  # Name: rv - id: Segment_1
         missing = REQUIRED_STRUCTURES - set(segment_ids)
         if missing:
             raise ValueError(f"{file_name}: no voxels for {sorted(missing)}")
-        return segment_ids
+        return segment_ids  # Könnyebben elérhetővé teszi a szegmenseket a nevük alapján
 
     def hasStructure(self, name: str) -> bool:
         return name in self.segment_ids

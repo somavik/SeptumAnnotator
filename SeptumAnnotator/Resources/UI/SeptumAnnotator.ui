@@ -131,6 +131,16 @@
         <item row="6" column="1">
          <widget class="ctkCheckBox" name="generateSkeletonCheckBox"/>
         </item>
+        <item row="7" column="0">
+         <widget class="QLabel" name="outputDirLabel">
+          <property name="text">
+           <string>Output folder</string>
+          </property>
+         </widget>
+        </item>
+        <item row="7" column="1">
+         <widget class="ctkPathLineEdit" name="outputDirPathLineEdit"/>
+        </item>
        </layout>
       </item>
       <item>

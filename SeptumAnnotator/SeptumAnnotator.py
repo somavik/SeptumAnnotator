@@ -1,6 +1,7 @@
 import os
 import importlib
 import sys
+import ctk
 
 # Fejlesztés: a modul újratöltésekor a Lib-et is töltsük újra (függőségi sorrendben).
 # -> Ha a Lib-ben változtatok, akkor elég a modult újratölteni, nem kell a Slicert újraindítani, hogy a változások érvényesüljenek.
@@ -101,6 +102,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         
         # A .ui fájlban névvel rendelkező widgeteket automatikusan attribútumként tölti fel.
         self.ui = slicer.util.childWidgetVariables(uiWidget)
+        self.ui.outputDirPathLineEdit.filters = ctk.ctkPathLineEdit.Dirs | ctk.ctkPathLineEdit.Writable
+        self.ui.outputDirPathLineEdit.settingKey = "SeptumAnnotator/outputDir"
 
         # for path_picker, setting_key in (
         #     (self.ui.ctPathLineEdit, "SeptumAnnotator/ctPath"),
@@ -122,6 +125,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.labelConfigPathLineEdit.currentPathChanged.connect(self._checkCanApply)
         self.ui.lvAortaSkeletonPathLineEdit.currentPathChanged.connect(self._onSkeletonPathChanged)
         self.ui.rvPaSkeletonPathLineEdit.currentPathChanged.connect(self._onSkeletonPathChanged)
+        self.ui.outputDirPathLineEdit.currentPathChanged.connect(self._updateExportButton)
         self.ui.generateSkeletonCheckBox.toggled.connect(self._onGenerateSkeletonToggled)
         self.ui.loadCaseButton.clicked.connect(self.onLoadCaseButton)
         
@@ -176,9 +180,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.correctionCollapsibleButton.enabled = False 
         self.ui.correctionCollapsibleButton.collapsed = True
         
-        self.ui.exportPushButton.enabled = False
-        
         self._setDefaultValues()
+        self._updateExportButton()
 
     def cleanup(self):
         """Újratöltéskor és kilépéskor fut: az eset node-jait töröljük,
@@ -228,6 +231,12 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.loadCaseButton.toolTip = ("Load the case" if not missing
                                     else "Missing: " + ", ".join(missing))
 
+    def _updateExportButton(self, *args) -> None:
+        has_seed = self.logic.septum is not None and self.logic.septum.base is not None
+        has_dir = bool(self.ui.outputDirPathLineEdit.currentPath)
+        self.ui.exportPushButton.enabled = has_seed and has_dir
+        self.ui.exportPushButton.toolTip = "" if has_dir else "Select an output folder first"
+
     def onLoadCaseButton(self) -> None:
         print("[DEBUG] Loading case with parameters: ctPath={self.ui.ctPathLineEdit.currentPath}, segmentationPath={self.ui.segmentationPathLineEdit.currentPath}, labelConfigPath={self.ui.labelConfigPathLineEdit.currentPath}, generateSkeletons={self.ui.generateSkeletonCheckBox.checked}, caseId={self.ui.caseIdLineEdit.text}")
         lv, rv = self._skeletonPaths()
@@ -248,7 +257,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.ui.correctionCollapsibleButton.enabled = False 
             self.ui.correctionCollapsibleButton.collapsed = True
                     
-            self.ui.exportPushButton.enabled = False
+            self._updateExportButton()
         
     # --- SEED ESEMÉNYKEZELŐK ---
         
@@ -299,7 +308,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self.editor.setSourceVolumeNode(self.logic.case.ct)
             self.editor.setCurrentSegmentID(self.logic.septum.segmentId)
             
-            self.ui.exportPushButton.enabled = True
+            self._updateExportButton()
             
     
     # --- PLANE ESEMÉNYKEZELŐK ---
@@ -454,17 +463,46 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     
     def onExportClicked(self):
         """Az export gomb eseménykezelője: elmenti a szeptumot a felhasználó által kiválasztott útvonalra."""
+        output_dir = self.ui.outputDirPathLineEdit.currentPath
+        if not output_dir:
+            slicer.util.errorDisplay("Select an output folder first.")
+            return
+
+        module_dir = os.path.dirname(os.path.abspath(__file__))
+        protected_dirs = [module_dir]
+        repo_dir = module_dir
+        while True:
+            if os.path.exists(os.path.join(repo_dir, ".git")):
+                protected_dirs.append(repo_dir)
+                break
+            parent_dir = os.path.dirname(repo_dir)
+            if parent_dir == repo_dir:
+                break
+            repo_dir = parent_dir
+
+        output_dir_abs = os.path.abspath(output_dir)
+        for protected_dir in protected_dirs:
+            try:
+                common_dir = os.path.commonpath([output_dir_abs, protected_dir])
+            except ValueError:
+                continue
+            if os.path.normcase(common_dir) == os.path.normcase(protected_dir):
+                slicer.util.errorDisplay("The output folder must be outside the extension folder.")
+                return
+
         if not self.logic.case or not self.logic.septum:
             return
 
-        # Kézi szerkesztések érvényesítése 
-        self.logic.septum.syncEdits()
-
         case_id = self.logic.case.case_id or "unknown"
-        output_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
         os.makedirs(output_dir, exist_ok=True)
-        
         file_path = os.path.join(output_dir, f"septum_{case_id}.nii.gz")
+        if os.path.exists(file_path) and not slicer.util.confirmYesNoDisplay(
+            f"The file already exists:\n{file_path}\nOverwrite it?"
+        ):
+            return
+
+        # Kézi szerkesztések érvényesítése
+        self.logic.septum.syncEdits()
 
         with slicer.util.tryWithErrorDisplay("Failed to export septum.", waitCursor=True):
             # 2. Szegmentáció konvertálása LabelMap-pé a biztonságos NIfTI mentéshez

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+
+# Adatok és annotációk soha ne kerüljenek a repóba
+*.nii
+*.nii.gz
+*.nrrd
+*.npz
+*.csv
+output/
