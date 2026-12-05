@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 from SeptumAnnotatorLib.labels import REQUIRED_STRUCTURES, loadLabelConfig
 from SeptumAnnotatorLib.seed import convexHullMask
 from SeptumAnnotatorLib.skeleton import Skeleton
+from SeptumAnnotatorLib.batch import CaseSpec
 
 
 class CaseData:
@@ -37,16 +38,17 @@ class CaseData:
 
     nodes: list  # A CaseData által létrehozott Slicer-node-ok nyilvántartása.
 
-    def __init__(self, ct_path: str, seg_path: str, label_config_path: str, skeleton_lv_aorta_path: str = "", skeleton_rv_pa_path: str = "", generate_skeleton: bool = False, case_id: str = ""):
-        self.case_id = case_id
-        self.generate_skeleton = generate_skeleton
-        self.label_config = loadLabelConfig(label_config_path)
+    def __init__(self, spec: CaseSpec):
+        self.spec = spec
+        self.case_id = spec.case_id
+        self.generate_skeleton = spec.generate_skeletons
+        self.label_config = loadLabelConfig(spec.label_config_path)
 
         self.skeletons = {}
-        if not generate_skeleton:
+        if not spec.generate_skeletons:
             self.skeletons = {
-                "lvAorta": Skeleton(skeleton_lv_aorta_path),
-                "rvPa": Skeleton(skeleton_rv_pa_path),
+                "lvAorta": Skeleton(spec.skeleton_lv_aorta_path),
+                "rvPa": Skeleton(spec.skeleton_rv_pa_path),
             }
         # Skeleton-generálási módban a későbbi pipeline töltheti fel ezt a
         # szótárat; addig az OutflowPlane-ok None skeletonnal is létrejöhetnek.
@@ -54,12 +56,12 @@ class CaseData:
         # Node-ok: mindet rögtön nyilvántartjuk, hiba esetén takarítunk
         self.nodes = []
         try:
-            self.ct = self.track(slicer.util.loadVolume(ct_path, {"show": False}))
-            self._checkZDirection(ct_path)
+            self.ct = self.track(slicer.util.loadVolume(spec.ct_path, {"show": False}))
+            self._checkZDirection(spec.ct_path)
             self.ct_array = slicer.util.arrayFromVolume(self.ct)
 
-            self.segmentation = self.track(slicer.util.loadSegmentation(seg_path, {"show": False}))
-            self.segment_ids = self._indexSegments(os.path.basename(seg_path))
+            self.segmentation = self.track(slicer.util.loadSegmentation(spec.seg_path, {"show": False}))
+            self.segment_ids = self._indexSegments(os.path.basename(spec.seg_path))
 
             self._distances = {}
             self._sheetness = None

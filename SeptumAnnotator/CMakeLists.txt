@@ -12,6 +12,7 @@ set(MODULE_PYTHON_SCRIPTS
   SeptumAnnotatorLib/skeleton.py
   SeptumAnnotatorLib/outflow.py
   SeptumAnnotatorLib/scene.py
+  SeptumAnnotatorLib/batch.py
   )
 
 set(MODULE_PYTHON_RESOURCES

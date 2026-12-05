@@ -5,7 +5,7 @@ import ctk
 
 # Fejlesztés: a modul újratöltésekor a Lib-et is töltsük újra (függőségi sorrendben).
 # -> Ha a Lib-ben változtatok, akkor elég a modult újratölteni, nem kell a Slicert újraindítani, hogy a változások érvényesüljenek.
-for _name in ("geometry", "labels", "skeleton", "outflow", "seed", "case", "scene"):
+for _name in ("batch", "geometry", "labels", "skeleton", "outflow", "seed", "batch", "case", "scene"):
     _module = sys.modules.get(f"SeptumAnnotatorLib.{_name}")
     if _module is not None:
         importlib.reload(_module)
@@ -14,6 +14,7 @@ from SeptumAnnotatorLib.geometry import Plane
 from SeptumAnnotatorLib.outflow import OutflowPlane, OUTFLOWS
 from SeptumAnnotatorLib.labels import REQUIRED_STRUCTURES
 from SeptumAnnotatorLib.seed import SeedSettings, cutBelowPlanes
+from SeptumAnnotatorLib.batch import CaseSpec
 from SeptumAnnotatorLib.case import CaseData
 from SeptumAnnotatorLib.scene import PlaneNodes, SeptumData
 
@@ -231,6 +232,20 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.loadCaseButton.toolTip = ("Load the case" if not missing
                                     else "Missing: " + ", ".join(missing))
 
+    def _caseSpecFromUi(self) -> CaseSpec:
+        """A Custom mód mezőiből állítja össze az esetleírást."""
+        lv_path = self.ui.lvAortaSkeletonPathLineEdit.currentPath
+        rv_path = self.ui.rvPaSkeletonPathLineEdit.currentPath
+        return CaseSpec(
+            ct_path=os.path.abspath(self.ui.ctPathLineEdit.currentPath),
+            seg_path=os.path.abspath(self.ui.segmentationPathLineEdit.currentPath),
+            label_config_path=os.path.abspath(self.ui.labelConfigPathLineEdit.currentPath),
+            skeleton_lv_aorta_path=os.path.abspath(lv_path) if lv_path else "",
+            skeleton_rv_pa_path=os.path.abspath(rv_path) if rv_path else "",
+            generate_skeletons=self.ui.generateSkeletonCheckBox.checked,
+            case_id=self.ui.caseIdLineEdit.text,
+        )
+
     def _updateExportButton(self, *args) -> None:
         has_seed = self.logic.septum is not None and self.logic.septum.base is not None
         has_dir = bool(self.ui.outputDirPathLineEdit.currentPath)
@@ -239,14 +254,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def onLoadCaseButton(self) -> None:
         print("[DEBUG] Loading case with parameters: ctPath={self.ui.ctPathLineEdit.currentPath}, segmentationPath={self.ui.segmentationPathLineEdit.currentPath}, labelConfigPath={self.ui.labelConfigPathLineEdit.currentPath}, generateSkeletons={self.ui.generateSkeletonCheckBox.checked}, caseId={self.ui.caseIdLineEdit.text}")
-        lv, rv = self._skeletonPaths()
         with slicer.util.tryWithErrorDisplay("Failed to process the case.", waitCursor=True):
-            self.logic.processCase(self.ui.ctPathLineEdit.currentPath,
-                            self.ui.segmentationPathLineEdit.currentPath,
-                            self.ui.labelConfigPathLineEdit.currentPath,
-                            lv, rv,
-                            generate_skeletons=self.ui.generateSkeletonCheckBox.checked,
-                            case_id=self.ui.caseIdLineEdit.text)
+            self.logic.processCase(self._caseSpecFromUi())
             self._initPlaneControls()
             self.ui.seedCollapsibleButton.enabled = True
             self.ui.seedCollapsibleButton.collapsed = False
@@ -543,16 +552,12 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         self.scene = None        
     # --- CASE LOGIKA ---
 
-    def processCase(self, ct_path: str, segmentation_path: str, label_config_path: str, lv_skel: str, rv_skel: str, generate_skeletons: bool, case_id : str = "") -> None:
+    def processCase(self, spec: CaseSpec) -> None:
         """Betölti a CT-t és a szegmentációt, és megjeleníti őket."""
-        print(f"[DEBUG] Processing case: ct_path={ct_path}, segmentation_path={segmentation_path}, label_config_path={label_config_path}, lv_skel={lv_skel}, rv_skel={rv_skel}, generate_skeletons={generate_skeletons}, case_id={case_id}")
-        new_case  = CaseData(case_id=case_id or os.path.basename(ct_path).split(".")[0],
-                               ct_path=ct_path,
-                               seg_path=segmentation_path,
-                               label_config_path=label_config_path,
-                               skeleton_lv_aorta_path=lv_skel,
-                               skeleton_rv_pa_path=rv_skel,
-                               generate_skeleton=generate_skeletons)
+        print(
+            f"[DEBUG] Processing case with spec: {spec}"
+        )
+        new_case = CaseData(spec)
 
         if self.case is not None:  # az előző esetet csak sikeres betöltés után dobjuk el
             self.case.removeNodes()
@@ -590,8 +595,8 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         self.case.segmentation.CreateClosedSurfaceRepresentation()
         slicer.util.resetThreeDViews()
         
-        print(f"Case loaded: {os.path.basename(ct_path)} "
-                     f"(Generate Skeletons: {generate_skeletons})")
+        print(f"Case loaded: {os.path.basename(spec.ct_path)} "
+                     f"(Generate Skeletons: {spec.generate_skeletons})")
         
     # --- SEED LOGIKA ---
 
