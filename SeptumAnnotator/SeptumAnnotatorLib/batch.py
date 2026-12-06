@@ -16,7 +16,31 @@ TABLE_COLUMNS = (
     "skeleton_rv_pa",
 )
 PATH_COLUMNS = TABLE_COLUMNS[1:]
-MANIFEST_COLUMNS = ("case_id", "status", "seconds", "updated_at", "seed_strategy", "region", "d_mm")
+PLANE_FIELDS = (
+    "mode",
+    "upper",
+    "lower",
+    "gt_index",
+    "tilt_override",
+    "tilt_a",
+    "tilt_b",
+    "point_ras",
+    "normal_ras",
+)
+PLANE_COLUMNS = tuple(
+    f"{outflow}_{field}"
+    for outflow in ("lvAorta", "rvPa")
+    for field in PLANE_FIELDS
+)
+MANIFEST_COLUMNS = (
+    "case_id",
+    "status",
+    "seconds",
+    "updated_at",
+    "seed_strategy",
+    "region",
+    "d_mm",
+) + PLANE_COLUMNS
 STATUSES = ("todo", "in_progress", "done")
 
 
@@ -147,7 +171,7 @@ class Manifest:
             for row in rows:
                 if row.get("case_id"):
                     self.rows[row["case_id"]] = {
-                        column: row.get(column, "") for column in MANIFEST_COLUMNS
+                        column: row.get(column.lower(), "") for column in MANIFEST_COLUMNS
                     }
         for case_id in case_ids:
             if case_id not in self.rows:
@@ -167,7 +191,7 @@ class Manifest:
             raise ValueError(f"Unknown status: {status}")
         row = self.rows[case_id]
         for key, value in fields.items():
-            if key in ("seconds", "seed_strategy", "region", "d_mm"):
+            if key in MANIFEST_COLUMNS:
                 row[key] = "" if value is None else str(value)
         row["status"] = status
         row["updated_at"] = datetime.datetime.now().isoformat(timespec="seconds")

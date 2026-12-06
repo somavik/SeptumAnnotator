@@ -299,14 +299,19 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _finishGrindCase(self) -> None:
         """Az aktuális eset kész: manifest frissítése, majd a következő eset."""
         settings = self.logic.seedSettings
+        fields = {
+            "seconds": self._lastExportSeconds,
+            "seed_strategy": settings.strategy,
+            "region": settings.region,
+            "d_mm": settings.d_mm,
+        }
+        for outflow, plane in self.logic.planes.items():
+            fields.update({f"{outflow}_{key}": value for key, value in plane.toRecord().items()})
         try:
             self._manifest.update(
                 self._grindCurrent.case_id,
                 "done",
-                seconds=self._lastExportSeconds,
-                seed_strategy=settings.strategy,
-                region=settings.region,
-                d_mm=settings.d_mm,
+                **fields,
             )
         except PermissionError as e:
             slicer.util.errorDisplay(

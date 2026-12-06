@@ -58,6 +58,24 @@ class OutflowPlane:
     def isResolved(self) -> bool:
         return self.mode == "no connection" or self.plane is not None
 
+    def toRecord(self) -> dict:
+        """A sík döntése a manifest számára: mezőnév -> érték (None = üres cella)."""
+        plane = self.plane
+        skeleton_mode = self.mode == "skeleton"
+        tilted = skeleton_mode and self.tilt is not None
+        vec = lambda values: " ".join(f"{value:.3f}" for value in values)
+        return {
+            "mode": self.mode,
+            "upper": self.upper if skeleton_mode else None,
+            "lower": self.lower if skeleton_mode else None,
+            "gt_index": self.gt_index if skeleton_mode else None,
+            "tilt_override": tilted,
+            "tilt_a": self.tilt[0] if tilted else None,
+            "tilt_b": self.tilt[1] if tilted else None,
+            "point_ras": vec(plane.point) if plane is not None else None,
+            "normal_ras": vec(plane.normal) if plane is not None else None,
+        }
+
     def setBound(self, which: str, index: int) -> None:
         """Elmenti az annotáló által beállított felső vagy alsó határt."""
         # Fordított sorrendű határok esetén egyik félállapotot sem hagyjuk érvényben.
