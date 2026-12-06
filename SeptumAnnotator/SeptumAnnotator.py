@@ -5,7 +5,7 @@ import ctk
 
 # Fejlesztés: a modul újratöltésekor a Lib-et is töltsük újra (függőségi sorrendben).
 # -> Ha a Lib-ben változtatok, akkor elég a modult újratölteni, nem kell a Slicert újraindítani, hogy a változások érvényesüljenek.
-for _name in ("batch", "geometry", "labels", "skeleton", "outflow", "seed", "batch", "case", "scene"):
+for _name in ("batch", "geometry", "labels", "skeleton", "outflow", "seed", "case", "scene"):
     _module = sys.modules.get(f"SeptumAnnotatorLib.{_name}")
     if _module is not None:
         importlib.reload(_module)
