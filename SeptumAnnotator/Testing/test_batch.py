@@ -45,6 +45,10 @@ def main():
         manifest_path = os.path.join(d, "out", "manifest.csv")
         case_ids = ["a", "b", "c"]
         manifest = Manifest(manifest_path, case_ids)
+        with open(manifest_path, encoding="utf-8") as manifest_file:
+            assert next(manifest_file).strip() == (
+                "case_id;status;seconds;updated_at;seed_strategy;region;d_mm"
+            )
         assert manifest.nextCase(case_ids) == "a"
         manifest.update(
             "a",

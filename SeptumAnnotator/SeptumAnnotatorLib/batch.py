@@ -190,7 +190,7 @@ class Manifest:
         fd, tmp = tempfile.mkstemp(dir=folder, suffix=".tmp")
         try:
             with os.fdopen(fd, "w", newline="", encoding="utf-8") as file:
-                writer = csv.DictWriter(file, fieldnames=MANIFEST_COLUMNS)
+                writer = csv.DictWriter(file, fieldnames=MANIFEST_COLUMNS, delimiter=";")
                 writer.writeheader()
                 writer.writerows(self.rows.values())
             os.replace(tmp, self.path)

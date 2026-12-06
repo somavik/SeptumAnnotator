@@ -2,6 +2,7 @@ import os
 import importlib
 import sys
 import ctk
+from typing import Optional
 
 # Fejlesztés: a modul újratöltésekor a Lib-et is töltsük újra (függőségi sorrendben).
 # -> Ha a Lib-ben változtatok, akkor elég a modult újratölteni, nem kell a Slicert újraindítani, hogy a változások érvényesüljenek.
@@ -14,7 +15,7 @@ from SeptumAnnotatorLib.geometry import Plane
 from SeptumAnnotatorLib.outflow import OutflowPlane, OUTFLOWS
 from SeptumAnnotatorLib.labels import REQUIRED_STRUCTURES
 from SeptumAnnotatorLib.seed import SeedSettings, cutBelowPlanes
-from SeptumAnnotatorLib.batch import CaseSpec, readCaseTable, validateCases
+from SeptumAnnotatorLib.batch import CaseSpec, Manifest, _readRows, readCaseTable, validateCases
 from SeptumAnnotatorLib.case import CaseData
 from SeptumAnnotatorLib.scene import PlaneNodes, SeptumData
 
@@ -69,6 +70,10 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         ScriptedLoadableModuleWidget.__init__(self, parent)
         VTKObservationMixin.__init__(self)
         self.logic = None
+        self._currentExported = False
+        self._grindActive = False
+        self._manifest = None
+        self._grindCurrent: Optional[CaseSpec] = None
         
         # Tárolja, hogy az adott kiáramlási síknál éppen melyik határ keresése folyik
         self._searching = {o: None for o in OUTFLOWS} # pl.: "lvAorta": None | "upper" | "lower"
@@ -133,7 +138,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.outputDirPathLineEdit.currentPathChanged.connect(self._updateExportButton)
         self.ui.outputDirPathLineEdit.currentPathChanged.connect(self._updateCaseControls)
         self.ui.configTablePathLineEdit.currentPathChanged.connect(self.onConfigTableChanged)
-        self.ui.caseModeComboBox.currentIndexChanged.connect(self._updateCaseControls)
+        self.ui.caseModeComboBox.currentIndexChanged.connect(self.onCaseModeChanged)
         self.ui.startGrindButton.clicked.connect(self.onStartGrind)
         self.ui.generateSkeletonCheckBox.toggled.connect(self._onGenerateSkeletonToggled)
         self.ui.loadCaseButton.clicked.connect(self.onLoadCaseButton)
@@ -217,9 +222,122 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._updateCaseControls()
 
     def onStartGrind(self) -> None:
-        """Az 5. lépésben: manifest megnyitása és az első befejezetlen eset betöltése."""
-        print(f"[GRIND] Start requested: {len(self._grindSpecs)} cases "
-              f"-> {self.ui.outputDirPathLineEdit.currentPath}")
+        self.onConfigTableChanged()
+        if self._grindProblems:
+            slicer.util.errorDisplay("The case table has problems; see the Grind panel.")
+            return
+        if not self._grindSpecs:
+            slicer.util.errorDisplay("The case table contains no cases.")
+            return
+        if not self._confirmDiscardCurrent():
+            return
+
+        output_dir = self.ui.outputDirPathLineEdit.currentPath
+        if not output_dir:
+            slicer.util.errorDisplay("Select an output folder first.")
+            return
+        if self._isProtectedOutputDirectory(output_dir):
+            slicer.util.errorDisplay("The output folder must be outside the extension folder.")
+            return
+
+        ids = [spec.case_id for spec in self._grindSpecs]
+        manifest_path = os.path.join(output_dir, "manifest.csv")
+        if os.path.isfile(manifest_path):
+            try:
+                _, rows = _readRows(manifest_path)
+            except (OSError, ValueError) as e:
+                slicer.util.errorDisplay(f"Could not read the manifest: {e}")
+                return
+            foreign = sorted(
+                {row["case_id"] for row in rows if row.get("case_id")} - set(ids)
+            )
+            if foreign and not slicer.util.confirmYesNoDisplay(
+                f"This output folder already has {len(foreign)} case(s) that are not in the "
+                f"selected table (e.g. {foreign[0]}). Is this the right output folder?"
+            ):
+                return
+
+        loaded = None
+        with slicer.util.tryWithErrorDisplay("Could not open the manifest.", waitCursor=True):
+            self._manifest = Manifest(manifest_path, ids)
+            self._grindActive = True
+            self._loadNextGrindCase()
+
+    def _confirmDiscardCurrent(self) -> bool:
+        """True, ha nincs elveszthető munka, vagy a felhasználó vállalja az elvesztését."""
+        if self.logic.case is None or self._currentExported:
+            return True
+        return slicer.util.confirmYesNoDisplay(
+            f"The current case ({self.logic.case.case_id}) has not been exported. Discard it?"
+        )
+
+    def _loadNextGrindCase(self) -> None:
+        ids = [spec.case_id for spec in self._grindSpecs]
+        next_id = self._manifest.nextCase(ids)
+        if next_id is None:
+            self._finishGrindSession()
+            return
+
+        spec = next(spec for spec in self._grindSpecs if spec.case_id == next_id)
+        loaded = False
+        with slicer.util.tryWithErrorDisplay(
+            f"Failed to load {next_id}. The grind session stopped; fix or remove the row, "
+            "then press Start / Resume.",
+            waitCursor=True,
+        ):
+            self._loadCase(spec)
+            self._manifest.update(next_id, "in_progress")
+            loaded = True
+        self._grindCurrent = spec if loaded else None
+        if not loaded:
+            self._grindActive = False
+        self._updateCaseControls()
+
+    def _finishGrindCase(self) -> None:
+        """Az aktuális eset kész: manifest frissítése, majd a következő eset."""
+        settings = self.logic.seedSettings
+        try:
+            self._manifest.update(
+                self._grindCurrent.case_id,
+                "done",
+                seed_strategy=settings.strategy,
+                region=settings.region,
+                d_mm=settings.d_mm,
+            )
+        except PermissionError as e:
+            slicer.util.errorDisplay(
+                f"{e}\nThe mask is saved; press Export and next again after closing the file."
+            )
+            return
+        self._loadNextGrindCase()
+
+    def _finishGrindSession(self) -> None:
+        """Minden eset kész: a jelenet és a szekciók kiürülnek."""
+        total = len(self._grindSpecs)
+        self._grindActive, self._grindCurrent = False, None
+        if self.logic.case is not None:
+            self.logic.case.removeNodes()
+            self.logic.case = self.logic.septum = None
+        for section in (
+            self.ui.seedCollapsibleButton,
+            self.ui.planesCollapsibleButton,
+            self.ui.correctionCollapsibleButton,
+        ):
+            section.enabled, section.collapsed = False, True
+        self._updateExportButton()
+        slicer.util.infoDisplay(f"All cases done ({total}/{total}).")
+
+    def onCaseModeChanged(self, *args) -> None:
+        leaving_grind = (
+            self._grindActive
+            and self.ui.caseModeComboBox.currentText.lower() != "grind"
+        )
+        if leaving_grind:
+            if not self._confirmDiscardCurrent():
+                self._setSilently(self.ui.caseModeComboBox, "currentText", "grind")
+                return
+            self._grindActive, self._grindCurrent = False, None
+        self._updateCaseControls()
 
     def _updateCaseControls(self, *args) -> None:
         """Frissíti a Case szekció mód szerinti láthatóságát és engedélyezését."""
@@ -229,7 +347,15 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         specs, problems = self._grindSpecs, self._grindProblems
         has_dir = bool(self.ui.outputDirPathLineEdit.currentPath)
-        if not self.ui.configTablePathLineEdit.currentPath:
+        active = self._grindActive
+        self.ui.configTablePathLineEdit.enabled = not active
+        self.ui.outputDirPathLineEdit.enabled = not active
+        if active and self._manifest is not None:
+            ids = [spec.case_id for spec in specs]
+            done = self._manifest.counts(ids)["done"]
+            current = self._grindCurrent.case_id if self._grindCurrent else "–"
+            info = f"{done}/{len(ids)} done · current: {current}"
+        elif not self.ui.configTablePathLineEdit.currentPath:
             info = "Select a case table (.csv)."
         elif problems:
             info = (
@@ -241,12 +367,15 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.grindInfoLabel.text = info
 
         can_start = grind and bool(specs) and not problems and has_dir
-        self.ui.startGrindButton.enabled = can_start
-        self.ui.startGrindButton.toolTip = (
-            "" if can_start else
-            "Select an output folder first" if not has_dir else
-            "Fix the problems in the case table first"
-        )
+        self.ui.startGrindButton.enabled = can_start and not active
+        if active:
+            self.ui.startGrindButton.toolTip = "A Grind session is already active."
+        elif can_start:
+            self.ui.startGrindButton.toolTip = ""
+        elif not has_dir:
+            self.ui.startGrindButton.toolTip = "Select an output folder first"
+        else:
+            self.ui.startGrindButton.toolTip = "Fix the problems in the case table first"
 
         self.ui.exportPushButton.text = "Export and next" if grind else "Export"
         self._updateExportButton()
@@ -309,21 +438,22 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.exportPushButton.enabled = has_seed and has_dir
         self.ui.exportPushButton.toolTip = "" if has_dir else "Select an output folder first"
 
+    def _loadCase(self, spec: CaseSpec) -> None:
+        """Betölti az esetet, és alaphelyzetbe állítja a szekciókat. Hiba esetén kivételt dob."""
+        self.logic.processCase(spec)
+        self._initPlaneControls()
+        self.ui.seedCollapsibleButton.enabled = True
+        self.ui.seedCollapsibleButton.collapsed = False
+        self.ui.planesCollapsibleButton.enabled = False
+        self.ui.planesCollapsibleButton.collapsed = True
+        self.ui.correctionCollapsibleButton.enabled = False
+        self.ui.correctionCollapsibleButton.collapsed = True
+        self._currentExported = False
+        self._updateExportButton()
+
     def onLoadCaseButton(self) -> None:
-        print("[DEBUG] Loading case with parameters: ctPath={self.ui.ctPathLineEdit.currentPath}, segmentationPath={self.ui.segmentationPathLineEdit.currentPath}, labelConfigPath={self.ui.labelConfigPathLineEdit.currentPath}, generateSkeletons={self.ui.generateSkeletonCheckBox.checked}, caseId={self.ui.caseIdLineEdit.text}")
         with slicer.util.tryWithErrorDisplay("Failed to process the case.", waitCursor=True):
-            self.logic.processCase(self._caseSpecFromUi())
-            self._initPlaneControls()
-            self.ui.seedCollapsibleButton.enabled = True
-            self.ui.seedCollapsibleButton.collapsed = False
-            
-            self.ui.planesCollapsibleButton.enabled = False
-            self.ui.planesCollapsibleButton.collapsed = True
-                    
-            self.ui.correctionCollapsibleButton.enabled = False 
-            self.ui.correctionCollapsibleButton.collapsed = True
-                    
-            self._updateExportButton()
+            self._loadCase(self._caseSpecFromUi())
         
     # --- SEED ESEMÉNYKEZELŐK ---
         
@@ -526,14 +656,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._refresh(o)
     
     # --- EXPORT ESEMÉNYKEZELŐK ---
-    
-    def onExportClicked(self):
-        """Az export gomb eseménykezelője: elmenti a szeptumot a felhasználó által kiválasztott útvonalra."""
-        output_dir = self.ui.outputDirPathLineEdit.currentPath
-        if not output_dir:
-            slicer.util.errorDisplay("Select an output folder first.")
-            return
 
+    def _isProtectedOutputDirectory(self, output_dir: str) -> bool:
         module_dir = os.path.dirname(os.path.abspath(__file__))
         protected_dirs = [module_dir]
         repo_dir = module_dir
@@ -553,11 +677,21 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             except ValueError:
                 continue
             if os.path.normcase(common_dir) == os.path.normcase(protected_dir):
-                slicer.util.errorDisplay("The output folder must be outside the extension folder.")
-                return
+                return True
+        return False
+
+    def _exportCurrentCase(self) -> Optional[str]:
+        """Elmenti az aktuális eset maszkját. Siker: a fájl útvonala; hiba vagy mégse: None."""
+        output_dir = self.ui.outputDirPathLineEdit.currentPath
+        if not output_dir:
+            slicer.util.errorDisplay("Select an output folder first.")
+            return None
+        if self._isProtectedOutputDirectory(output_dir):
+            slicer.util.errorDisplay("The output folder must be outside the extension folder.")
+            return None
 
         if not self.logic.case or not self.logic.septum:
-            return
+            return None
 
         case_id = self.logic.case.case_id or "unknown"
         os.makedirs(output_dir, exist_ok=True)
@@ -565,30 +699,41 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if os.path.exists(file_path) and not slicer.util.confirmYesNoDisplay(
             f"The file already exists:\n{file_path}\nOverwrite it?"
         ):
-            return
+            return None
 
         # Kézi szerkesztések érvényesítése
         self.logic.septum.syncEdits()
 
-        with slicer.util.tryWithErrorDisplay("Failed to export septum.", waitCursor=True):
-            # 2. Szegmentáció konvertálása LabelMap-pé a biztonságos NIfTI mentéshez
-            temp_labelmap = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLLabelMapVolumeNode", "temp_export")
-            slicer.modules.segmentations.logic().ExportVisibleSegmentsToLabelmapNode(
-                self.logic.septum.node, 
-                temp_labelmap, 
-                self.logic.case.ct  # A CT biztosítja a rácsot és a pontos NIfTI fejlécet
-            )
+        path = None
+        temp_labelmap = None
+        try:
+            with slicer.util.tryWithErrorDisplay("Failed to export septum.", waitCursor=True):
+                temp_labelmap = slicer.mrmlScene.AddNewNodeByClass(
+                    "vtkMRMLLabelMapVolumeNode", "temp_export"
+                )
+                slicer.modules.segmentations.logic().ExportVisibleSegmentsToLabelmapNode(
+                    self.logic.septum.node,
+                    temp_labelmap,
+                    self.logic.case.ct
+                )
 
-            # Fájl kimentése a háttértárra
-            success = slicer.util.saveNode(temp_labelmap, filename=file_path)
-            
-            # Ideiglenes csomópont feltakarítása a memóriából
-            slicer.mrmlScene.RemoveNode(temp_labelmap)
+                if not slicer.util.saveNode(temp_labelmap, filename=file_path):
+                    raise RuntimeError(f"saveNode failed for {file_path}")
+                path = file_path
+        finally:
+            if temp_labelmap is not None:
+                slicer.mrmlScene.RemoveNode(temp_labelmap)
+        return path
 
-            if success:
-                slicer.util.infoDisplay(f"Septum exported to {file_path}.")
-            else:
-                slicer.util.errorDisplay("Mentés nem sikerült a Slicer saveNode hívásakor.")
+    def onExportClicked(self) -> None:
+        path = self._exportCurrentCase()
+        if path is None:
+            return
+        self._currentExported = True
+        if self._grindActive:
+            self._finishGrindCase()
+        else:
+            slicer.util.infoDisplay(f"Septum exported to {path}.")
 
 
 import numpy as np
@@ -607,6 +752,7 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         self.septum = None
         self.planes = None
         self.scene = None        
+        self.seedSettings = None
     # --- CASE LOGIKA ---
 
     def processCase(self, spec: CaseSpec) -> None:
@@ -616,6 +762,7 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         )
         new_case = CaseData(spec)
 
+        self.seedSettings = None
         if self.case is not None:  # az előző esetet csak sikeres betöltés után dobjuk el
             self.case.removeNodes()
         self.case = new_case
@@ -658,6 +805,7 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
     # --- SEED LOGIKA ---
 
     def generateSeed(self, settings: SeedSettings, resetEdits: bool) -> None:
+        self.seedSettings = settings
         if settings.strategy == "myocardium":
             strategy = self.case.mask("myo")   # tárolt
             region = self.case.hull() if settings.region == "hull" else self._band(settings.d_mm)
