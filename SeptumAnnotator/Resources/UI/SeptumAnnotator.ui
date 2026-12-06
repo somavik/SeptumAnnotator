@@ -27,133 +27,234 @@
      </property>
      <layout class="QVBoxLayout" name="caseVerticalLayout">
       <item>
-       <layout class="QFormLayout" name="caseFormLayout">
+       <layout class="QFormLayout" name="caseModeFormLayout">
         <item row="0" column="0">
-         <widget class="QLabel" name="caseIdLabel">
+         <widget class="QLabel" name="caseModeLabel">
           <property name="text">
-           <string>Case ID</string>
+           <string>Mode</string>
           </property>
          </widget>
         </item>
         <item row="0" column="1">
-         <widget class="QLineEdit" name="caseIdLineEdit"/>
+         <widget class="ctkComboBox" name="caseModeComboBox">
+          <item>
+           <property name="text">
+            <string>custom</string>
+           </property>
+          </item>
+          <item>
+           <property name="text">
+            <string>grind</string>
+           </property>
+          </item>
+         </widget>
         </item>
         <item row="1" column="0">
-         <widget class="QLabel" name="ctLabel">
-          <property name="text">
-           <string>CT</string>
-          </property>
-         </widget>
-        </item>
-        <item row="1" column="1">
-         <widget class="ctkPathLineEdit" name="ctPathLineEdit">
-          <property name="autoFillBackground">
-           <bool>false</bool>
-          </property>
-          <property name="filters">
-           <set>ctkPathLineEdit::Executable|ctkPathLineEdit::Files|ctkPathLineEdit::Readable</set>
-          </property>
-          <property name="nameFilters">
-           <stringlist>
-            <string>Images (*.nii *.gz *.nrrd)</string>
-           </stringlist>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="0">
-         <widget class="QLabel" name="segmentationLabel">
-          <property name="text">
-           <string>Segmentation</string>
-          </property>
-         </widget>
-        </item>
-        <item row="2" column="1">
-         <widget class="ctkPathLineEdit" name="segmentationPathLineEdit"/>
-        </item>
-        <item row="3" column="0">
-         <widget class="QLabel" name="labelConfigLabel">
-          <property name="text">
-           <string>Label Config</string>
-          </property>
-         </widget>
-        </item>
-        <item row="3" column="1">
-         <widget class="ctkPathLineEdit" name="labelConfigPathLineEdit">
-          <property name="filters">
-           <set>ctkPathLineEdit::Files|ctkPathLineEdit::Readable</set>
-          </property>
-          <property name="nameFilters">
-           <stringlist>
-            <string>LabelMaps(*.json)</string>
-           </stringlist>
-          </property>
-         </widget>
-        </item>
-        <item row="4" column="0">
-         <widget class="QLabel" name="lvAortaSkeletonLabel">
-          <property name="text">
-           <string>Skeleton LV - Aorta</string>
-          </property>
-         </widget>
-        </item>
-        <item row="4" column="1">
-         <widget class="ctkPathLineEdit" name="lvAortaSkeletonPathLineEdit">
-          <property name="nameFilters">
-           <stringlist>
-            <string>Frames(*.npz)</string>
-           </stringlist>
-          </property>
-         </widget>
-        </item>
-        <item row="5" column="0">
-         <widget class="QLabel" name="rvPaSkeletonLabel">
-          <property name="text">
-           <string>Skeleton RV - PA</string>
-          </property>
-         </widget>
-        </item>
-        <item row="5" column="1">
-         <widget class="ctkPathLineEdit" name="rvPaSkeletonPathLineEdit">
-          <property name="nameFilters">
-           <stringlist>
-            <string>Frames(*.npz)</string>
-           </stringlist>
-          </property>
-         </widget>
-        </item>
-        <item row="6" column="0">
-         <widget class="QLabel" name="generateSkeletonLabel">
-          <property name="text">
-           <string>Generate Skeleton</string>
-          </property>
-         </widget>
-        </item>
-        <item row="6" column="1">
-         <widget class="ctkCheckBox" name="generateSkeletonCheckBox"/>
-        </item>
-        <item row="7" column="0">
          <widget class="QLabel" name="outputDirLabel">
           <property name="text">
            <string>Output folder</string>
           </property>
          </widget>
         </item>
-        <item row="7" column="1">
+        <item row="1" column="1">
          <widget class="ctkPathLineEdit" name="outputDirPathLineEdit"/>
         </item>
        </layout>
       </item>
       <item>
-       <widget class="QPushButton" name="loadCaseButton">
-        <property name="enabled">
-         <bool>false</bool>
-        </property>
-        <property name="toolTip">
-         <string>Run the algorithm.</string>
-        </property>
-        <property name="text">
-         <string>Load Case</string>
-        </property>
+       <widget class="QWidget" name="customWidget">
+        <layout class="QVBoxLayout" name="customVerticalLayout">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <layout class="QFormLayout" name="caseFormLayout">
+           <item row="0" column="0">
+            <widget class="QLabel" name="caseIdLabel">
+             <property name="text">
+              <string>Case ID</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLineEdit" name="caseIdLineEdit"/>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="ctLabel">
+             <property name="text">
+              <string>CT</string>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="ctkPathLineEdit" name="ctPathLineEdit">
+             <property name="autoFillBackground">
+              <bool>false</bool>
+             </property>
+             <property name="filters">
+              <set>ctkPathLineEdit::Executable|ctkPathLineEdit::Files|ctkPathLineEdit::Readable</set>
+             </property>
+             <property name="nameFilters">
+              <stringlist>
+               <string>Images (*.nii *.gz *.nrrd)</string>
+              </stringlist>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel" name="segmentationLabel">
+             <property name="text">
+              <string>Segmentation</string>
+             </property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="ctkPathLineEdit" name="segmentationPathLineEdit"/>
+           </item>
+           <item row="3" column="0">
+            <widget class="QLabel" name="labelConfigLabel">
+             <property name="text">
+              <string>Label Config</string>
+             </property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <widget class="ctkPathLineEdit" name="labelConfigPathLineEdit">
+             <property name="filters">
+              <set>ctkPathLineEdit::Files|ctkPathLineEdit::Readable</set>
+             </property>
+             <property name="nameFilters">
+              <stringlist>
+               <string>LabelMaps(*.json)</string>
+              </stringlist>
+             </property>
+            </widget>
+           </item>
+           <item row="4" column="0">
+            <widget class="QLabel" name="lvAortaSkeletonLabel">
+             <property name="text">
+              <string>Skeleton LV - Aorta</string>
+             </property>
+            </widget>
+           </item>
+           <item row="4" column="1">
+            <widget class="ctkPathLineEdit" name="lvAortaSkeletonPathLineEdit">
+             <property name="nameFilters">
+              <stringlist>
+               <string>Frames(*.npz)</string>
+              </stringlist>
+             </property>
+            </widget>
+           </item>
+           <item row="5" column="0">
+            <widget class="QLabel" name="rvPaSkeletonLabel">
+             <property name="text">
+              <string>Skeleton RV - PA</string>
+             </property>
+            </widget>
+           </item>
+           <item row="5" column="1">
+            <widget class="ctkPathLineEdit" name="rvPaSkeletonPathLineEdit">
+             <property name="nameFilters">
+              <stringlist>
+               <string>Frames(*.npz)</string>
+              </stringlist>
+             </property>
+            </widget>
+           </item>
+           <item row="6" column="0">
+            <widget class="QLabel" name="generateSkeletonLabel">
+             <property name="text">
+              <string>Generate Skeleton</string>
+             </property>
+            </widget>
+           </item>
+           <item row="6" column="1">
+            <widget class="ctkCheckBox" name="generateSkeletonCheckBox"/>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="QPushButton" name="loadCaseButton">
+           <property name="enabled">
+            <bool>false</bool>
+           </property>
+           <property name="toolTip">
+            <string>Run the algorithm.</string>
+           </property>
+           <property name="text">
+            <string>Load Case</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="grindWidget">
+        <layout class="QVBoxLayout" name="grindVerticalLayout">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <layout class="QFormLayout" name="grindFormLayout">
+           <item row="0" column="0">
+            <widget class="QLabel" name="configTableLabel">
+             <property name="text">
+              <string>Case table</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="ctkPathLineEdit" name="configTablePathLineEdit">
+             <property name="filters">
+              <set>ctkPathLineEdit::Files|ctkPathLineEdit::Readable</set>
+             </property>
+             <property name="nameFilters">
+              <stringlist>
+               <string>CSV files (*.csv)</string>
+              </stringlist>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="QLabel" name="grindInfoLabel">
+           <property name="text">
+            <string/>
+           </property>
+           <property name="wordWrap">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="startGrindButton">
+           <property name="text">
+            <string>Start / Resume</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
        </widget>
       </item>
      </layout>

@@ -14,7 +14,7 @@ from SeptumAnnotatorLib.geometry import Plane
 from SeptumAnnotatorLib.outflow import OutflowPlane, OUTFLOWS
 from SeptumAnnotatorLib.labels import REQUIRED_STRUCTURES
 from SeptumAnnotatorLib.seed import SeedSettings, cutBelowPlanes
-from SeptumAnnotatorLib.batch import CaseSpec
+from SeptumAnnotatorLib.batch import CaseSpec, readCaseTable, validateCases
 from SeptumAnnotatorLib.case import CaseData
 from SeptumAnnotatorLib.scene import PlaneNodes, SeptumData
 
@@ -105,6 +105,10 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui = slicer.util.childWidgetVariables(uiWidget)
         self.ui.outputDirPathLineEdit.filters = ctk.ctkPathLineEdit.Dirs | ctk.ctkPathLineEdit.Writable
         self.ui.outputDirPathLineEdit.settingKey = "SeptumAnnotator/outputDir"
+        self.ui.configTablePathLineEdit.filters = ctk.ctkPathLineEdit.Files | ctk.ctkPathLineEdit.Readable
+        self.ui.configTablePathLineEdit.nameFilters = ["Case tables (*.csv)"]
+        self._grindSpecs = []
+        self._grindProblems = []
 
         # for path_picker, setting_key in (
         #     (self.ui.ctPathLineEdit, "SeptumAnnotator/ctPath"),
@@ -127,6 +131,10 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.lvAortaSkeletonPathLineEdit.currentPathChanged.connect(self._onSkeletonPathChanged)
         self.ui.rvPaSkeletonPathLineEdit.currentPathChanged.connect(self._onSkeletonPathChanged)
         self.ui.outputDirPathLineEdit.currentPathChanged.connect(self._updateExportButton)
+        self.ui.outputDirPathLineEdit.currentPathChanged.connect(self._updateCaseControls)
+        self.ui.configTablePathLineEdit.currentPathChanged.connect(self.onConfigTableChanged)
+        self.ui.caseModeComboBox.currentIndexChanged.connect(self._updateCaseControls)
+        self.ui.startGrindButton.clicked.connect(self.onStartGrind)
         self.ui.generateSkeletonCheckBox.toggled.connect(self._onGenerateSkeletonToggled)
         self.ui.loadCaseButton.clicked.connect(self.onLoadCaseButton)
         
@@ -182,7 +190,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.correctionCollapsibleButton.collapsed = True
         
         self._setDefaultValues()
-        self._updateExportButton()
+        self._updateCaseControls()
 
     def cleanup(self):
         """Újratöltéskor és kilépéskor fut: az eset node-jait töröljük,
@@ -193,6 +201,55 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     
     # --- CASE ESEMÉNYKEZELŐK ---
+
+    def onConfigTableChanged(self, *args) -> None:
+        """Beolvassa és ellenőrzi a kiválasztott táblázatot; az eredményt a Grind panel mutatja."""
+        self._grindSpecs, self._grindProblems = [], []
+        path = self.ui.configTablePathLineEdit.currentPath
+        if path:
+            try:
+                self._grindSpecs = readCaseTable(path)
+                self._grindProblems = validateCases(self._grindSpecs)
+            except (OSError, ValueError) as e:
+                self._grindProblems = [str(e)]
+            for problem in self._grindProblems:
+                print(f"[GRIND] {problem}")
+        self._updateCaseControls()
+
+    def onStartGrind(self) -> None:
+        """Az 5. lépésben: manifest megnyitása és az első befejezetlen eset betöltése."""
+        print(f"[GRIND] Start requested: {len(self._grindSpecs)} cases "
+              f"-> {self.ui.outputDirPathLineEdit.currentPath}")
+
+    def _updateCaseControls(self, *args) -> None:
+        """Frissíti a Case szekció mód szerinti láthatóságát és engedélyezését."""
+        grind = self.ui.caseModeComboBox.currentText.lower() == "grind"
+        self.ui.customWidget.visible = not grind
+        self.ui.grindWidget.visible = grind
+
+        specs, problems = self._grindSpecs, self._grindProblems
+        has_dir = bool(self.ui.outputDirPathLineEdit.currentPath)
+        if not self.ui.configTablePathLineEdit.currentPath:
+            info = "Select a case table (.csv)."
+        elif problems:
+            info = (
+                f"{len(specs)} cases · {len(problems)} problem(s). First: {problems[0]}\n"
+                "Full list in the Python console."
+            )
+        else:
+            info = f"{len(specs)} cases · ready"
+        self.ui.grindInfoLabel.text = info
+
+        can_start = grind and bool(specs) and not problems and has_dir
+        self.ui.startGrindButton.enabled = can_start
+        self.ui.startGrindButton.toolTip = (
+            "" if can_start else
+            "Select an output folder first" if not has_dir else
+            "Fix the problems in the case table first"
+        )
+
+        self.ui.exportPushButton.text = "Export and next" if grind else "Export"
+        self._updateExportButton()
 
     def _onSkeletonPathChanged(self, path):
         """Ha betallóznak egy fájlt, vegyük ki a pipát a generálásból."""
