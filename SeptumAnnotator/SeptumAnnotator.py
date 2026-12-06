@@ -63,6 +63,8 @@ PLANE_WIDGETS = {
 }
 # Ezekből állnak össze a konkrét UI-nevek.
 ALL_WIDGETS = ("IndexWidget", "TiltWidget", "FreeHandWidget") # Konkrét widgetek, amik a fenti dict-ben szerepelnek.
+REVIEW_STRUCTURES = ("lv", "rv", "la", "ra", "aorta", "pa")
+STAGE_STRUCTURES = {"lvAorta": ("lv", "aorta"), "rvPa": ("rv", "pa")}
 
 class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     logic: "SeptumAnnotatorLogic"
@@ -77,6 +79,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._grindCurrent: Optional[CaseSpec] = None
         self._caseStart = None
         self._lastExportSeconds = None
+        self._shownStage = None
         
         # Tárolja, hogy az adott kiáramlási síknál éppen melyik határ keresése folyik
         self._searching = {o: None for o in OUTFLOWS} # pl.: "lvAorta": None | "upper" | "lower"
@@ -461,6 +464,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _loadCase(self, spec: CaseSpec) -> None:
         """Betölti az esetet, és alaphelyzetbe állítja a szekciókat. Hiba esetén kivételt dob."""
         self.logic.processCase(spec)
+        self._shownStage = None
         self._initPlaneControls()
         self.ui.seedCollapsibleButton.enabled = True
         self.ui.seedCollapsibleButton.collapsed = False
@@ -519,12 +523,10 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
                 self.ui.planesCollapsibleButton.enabled = True
                 self.ui.planesCollapsibleButton.collapsed = False
             
-            self.ui.correctionCollapsibleButton.enabled = True  
-            self.ui.correctionCollapsibleButton.collapsed = False
             self.editor.setSegmentationNode(self.logic.septum.node)
             self.editor.setSourceVolumeNode(self.logic.case.ct)
             self.editor.setCurrentSegmentID(self.logic.septum.segmentId)
-            
+            self._applyViewStage()
             self._updateExportButton()
             
     
@@ -587,20 +589,64 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         searching_text = f"Searching the {searching} bound · " if searching else ""
         self._w(o, "InfoLabel").text = searching_text + p.describe()
         
-        # Előnézeti sík: a csúszka aktuális értékétől függ, ha keresés folyik, egyébként a végleges sík látható.
+        self._applyViewStage()
+        self._updateExportButton()
+
+    def _viewStage(self):
+        """None (nincs seed) | 'lvAorta' | 'rvPa' | 'review' — a zárolásokból."""
+        septum = self.logic.septum
+        if septum is None or septum.base is None:
+            return None
+        for outflow in OUTFLOWS:
+            if not self.logic.planes[outflow].locked:
+                return outflow
+        return "review"
+
+    def _showPlaneNode(self, o, visible: bool) -> None:
+        """A sík node-ja: keresés közben az előnézet, egyébként a végleges sík."""
+        p, searching = self._plane(o), self._searching.get(o)
         shown = (
             p.skeleton.planeAt(self._w(o, "IndexSliderWidget").value)
             if searching and p.skeleton is not None
             else p.plane
         )
-        
         self.logic.scene.showPlane(
             o,
             shown,
             freeHand=p.mode == "free hand",
             locked=p.locked,
+            visible=visible,
         )
-        self._updateExportButton()
+
+    def _applyViewStage(self) -> None:
+        stage = self._viewStage()
+        for outflow in OUTFLOWS:
+            self._showPlaneNode(outflow, visible=(stage == outflow))
+        if stage is None or stage == self._shownStage:
+            return
+        self._shownStage = stage
+        case, review = self.logic.case, stage == "review"
+
+        display = case.segmentation.GetDisplayNode()
+        shown = REVIEW_STRUCTURES if review else STAGE_STRUCTURES[stage]
+        for name, segment_id in case.segment_ids.items():
+            visible = name in shown
+            display.SetSegmentVisibility(segment_id, visible)
+            display.SetSegmentVisibility3D(segment_id, visible and not review)
+
+        for outflow, model in self.logic.scene.skeletonModels.items():
+            model.GetDisplayNode().SetVisibility(outflow == stage)
+        self.logic.septum.node.GetDisplayNode().SetVisibility(review)
+
+        slicer.app.layoutManager().setLayout(
+            slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView
+            if review
+            else slicer.vtkMRMLLayoutNode.SlicerLayoutOneUp3DView
+        )
+        slicer.util.resetThreeDViews()
+
+        self.ui.correctionCollapsibleButton.enabled = review
+        self.ui.correctionCollapsibleButton.collapsed = not review
 
     def onModeChanged(self, o):
         """A combo box változásának eseménykezelője"""
@@ -821,7 +867,7 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         for outflow, name in (("lvAorta", "Skeleton_lv_aorta"), ("rvPa", "Skeleton_rv_pa")):
             skeleton = self.case.skeletons.get(outflow)
             if skeleton is not None:
-                self.case.track(self.scene._addPolyline(name, skeleton.points))
+                self.case.track(self.scene.addSkeletonLine(outflow, name, skeleton.points))
 
         # Slicer nézetek frissítése 
         slicer.app.layoutManager().setLayout(slicer.vtkMRMLLayoutNode.SlicerLayoutFourUpView)

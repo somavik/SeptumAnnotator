@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 import slicer
 
 from SeptumAnnotatorLib.geometry import Plane, unit
 from SeptumAnnotatorLib.seed import SeedSettings, cutBelowPlanes
+
+if TYPE_CHECKING:
+    from slicer import vtkMRMLModelNode
 
 
 class SeptumData:
@@ -62,6 +67,14 @@ class PlaneNodes:
     def __init__(self, case):
         self.case = case
         self.nodes = {}
+        self.skeletonModels = {}
+
+    def addSkeletonLine(
+        self, outflow: str, name: str, points: np.ndarray
+    ) -> "vtkMRMLModelNode":
+        model = self._addPolyline(name, points)
+        self.skeletonModels[outflow] = model
+        return model
 
     def _addPolyline(self, name: str, points: np.ndarray):
         """Kirajzolja a skeleton pontokat a 3D Slicer nézetébe sárga vonalként."""
@@ -109,10 +122,16 @@ class PlaneNodes:
         node.GetNormalWorld(normal)
         return Plane(point, unit(normal))
 
-    def showPlane(self, o, plane, freeHand, locked):
+    def showPlane(self, o, plane, freeHand, locked, visible=True):
         """A markup sík node-ot a megadott síkra állítja, és a felhasználói interakciót engedélyezi vagy tiltja."""
         # Használat: az összes plane eseménykezelőben.
         node = self.nodes[o]
+        if not visible:
+            node.SetDisplayVisibility(False)
+            node.SetLocked(True)
+            node.GetDisplayNode().SetHandlesInteractive(False)
+            return
+
         userControls = freeHand and not locked
         # Szabadkézi, feloldott módban a user mozgathatja a node-ot,
         # más esetben a node-ot a modell által számított síkkal szinkronizáljuk.
