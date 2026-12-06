@@ -1,6 +1,7 @@
 import os
 import importlib
 import sys
+import time
 import ctk
 from typing import Optional
 
@@ -74,6 +75,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._grindActive = False
         self._manifest = None
         self._grindCurrent: Optional[CaseSpec] = None
+        self._caseStart = None
+        self._lastExportSeconds = None
         
         # Tárolja, hogy az adott kiáramlási síknál éppen melyik határ keresése folyik
         self._searching = {o: None for o in OUTFLOWS} # pl.: "lvAorta": None | "upper" | "lower"
@@ -300,6 +303,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             self._manifest.update(
                 self._grindCurrent.case_id,
                 "done",
+                seconds=self._lastExportSeconds,
                 seed_strategy=settings.strategy,
                 region=settings.region,
                 d_mm=settings.d_mm,
@@ -432,11 +436,22 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             case_id=self.ui.caseIdLineEdit.text,
         )
 
+    def _exportBlockers(self) -> list:
+        """Az export akadályai; üres lista = exportálható."""
+        blockers = []
+        if self.logic.septum is None or self.logic.septum.base is None:
+            blockers.append("load a seed")
+        if not self.ui.outputDirPathLineEdit.currentPath:
+            blockers.append("select an output folder")
+        for outflow, plane in (self.logic.planes or {}).items():
+            if not plane.locked:
+                blockers.append(f"lock the {outflow} plane")
+        return blockers
+
     def _updateExportButton(self, *args) -> None:
-        has_seed = self.logic.septum is not None and self.logic.septum.base is not None
-        has_dir = bool(self.ui.outputDirPathLineEdit.currentPath)
-        self.ui.exportPushButton.enabled = has_seed and has_dir
-        self.ui.exportPushButton.toolTip = "" if has_dir else "Select an output folder first"
+        blockers = self._exportBlockers()
+        self.ui.exportPushButton.enabled = not blockers
+        self.ui.exportPushButton.toolTip = "" if not blockers else "To export: " + ", ".join(blockers)
 
     def _loadCase(self, spec: CaseSpec) -> None:
         """Betölti az esetet, és alaphelyzetbe állítja a szekciókat. Hiba esetén kivételt dob."""
@@ -450,6 +465,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.correctionCollapsibleButton.collapsed = True
         self._currentExported = False
         self._updateExportButton()
+        self._caseStart = time.monotonic()
 
     def onLoadCaseButton(self) -> None:
         with slicer.util.tryWithErrorDisplay("Failed to process the case.", waitCursor=True):
@@ -579,6 +595,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
             freeHand=p.mode == "free hand",
             locked=p.locked,
         )
+        self._updateExportButton()
 
     def onModeChanged(self, o):
         """A combo box változásának eseménykezelője"""
@@ -682,10 +699,12 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
     def _exportCurrentCase(self) -> Optional[str]:
         """Elmenti az aktuális eset maszkját. Siker: a fájl útvonala; hiba vagy mégse: None."""
-        output_dir = self.ui.outputDirPathLineEdit.currentPath
-        if not output_dir:
-            slicer.util.errorDisplay("Select an output folder first.")
+        blockers = self._exportBlockers()
+        if blockers:
+            slicer.util.errorDisplay("Cannot export yet: " + ", ".join(blockers) + ".")
             return None
+
+        output_dir = self.ui.outputDirPathLineEdit.currentPath
         if self._isProtectedOutputDirectory(output_dir):
             slicer.util.errorDisplay("The output folder must be outside the extension folder.")
             return None
@@ -730,10 +749,16 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         if path is None:
             return
         self._currentExported = True
+        self._lastExportSeconds = (
+            round(time.monotonic() - self._caseStart)
+            if self._caseStart is not None
+            else None
+        )
         if self._grindActive:
             self._finishGrindCase()
         else:
-            slicer.util.infoDisplay(f"Septum exported to {path}.")
+            minutes = (self._lastExportSeconds or 0) / 60
+            slicer.util.infoDisplay(f"Septum exported to {path} ({minutes:.1f} min).")
 
 
 import numpy as np
