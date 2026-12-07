@@ -510,7 +510,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.regionComboBox.blockSignals(False)
         
         self.ui.regionComboBox.enabled = strategy == "myocardium"
-        self.ui.bandWidthSliderWidget.enabled = region == "band"
+        self.ui.bandWidthSliderWidget.enabled = region in ("band", "band+hull")
         self.ui.thresholdSliderWidget.enabled = strategy == "sheetness"
             
     def onLoadSeed(self, resetEdits: bool = False) -> None:
@@ -942,9 +942,15 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
     def generateSeed(self, settings: SeedSettings, resetEdits: bool) -> None:
         self.seedSettings = settings
         if settings.strategy == "myocardium":
-            strategy = self.case.mask("myo")   # tárolt
-            region = self.case.hull() if settings.region == "hull" else self._band(settings.d_mm)
-            base = strategy & region
+            if settings.region == "hull":
+                region = self.case.hull()
+            elif settings.region == "band":
+                region = self._band(settings.d_mm)
+            elif settings.region == "band+hull":
+                region = self._band(settings.d_mm) & self.case.hull()
+            else:
+                raise ValueError(f"Unknown region: {settings.region}")
+            base = self.case.mask("myo") & region
         elif settings.strategy == "sheetness":
             strategy = self.case.sheetness() > settings.threshold       # a térkép tárolt, a küszöb gyors
             base = strategy & self._band(settings.d_mm)
