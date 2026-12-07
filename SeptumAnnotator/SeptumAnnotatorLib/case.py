@@ -35,6 +35,7 @@ class CaseData:
     _distances: dict[str, np.ndarray]  # {struktúra_név: távolságtérkép (Z, Y, X) sorrendben, float32}
     _sheetness: np.ndarray  # (Z, Y, X) sorrendben, float32
     _hull: np.ndarray | None  # (Z, Y, X) sorrendben, bool
+    _chambers: np.ndarray | None  # (Z, Y, X) sorrendben, bool
 
     nodes: list  # A CaseData által létrehozott Slicer-node-ok nyilvántartása.
 
@@ -66,6 +67,7 @@ class CaseData:
             self._distances = {}
             self._sheetness = None
             self._hull = None
+            self._chambers = None
             self._masks = {}
 
         except Exception:
@@ -144,6 +146,12 @@ class CaseData:
         if self._hull is None:
             self._hull = convexHullMask(self.mask("lv") | self.mask("rv"))
         return self._hull
+
+    def chambers(self) -> np.ndarray:
+        """LV ∪ RV, első híváskor számolja, utána a tároltat adja."""
+        if self._chambers is None:
+            self._chambers = self.mask("lv") | self.mask("rv")
+        return self._chambers
 
     def ijkToRas(self) -> np.ndarray:
         """A CT node IJK -> RAS transzformációs mátrixát numpy tömbként adja vissza."""

@@ -53,9 +53,12 @@ class SeptumData:
         self.added = (self.added | painted) & ~erased
         self.removed = (self.removed | erased) & ~painted
     
-    def compose(self, ijk_to_ras, planes) -> None:
-        """Eredmény = síkokkal vágva ((base ∪ added) ∖ removed); a node-ba is kiírja."""
-        self.mask = cutBelowPlanes((self.base | self.added) & ~self.removed, ijk_to_ras, planes)
+    def compose(self, ijk_to_ras, planes, exclude=None) -> None:
+        """Eredmény = síkokkal vágva (((base ∪ added) ∖ removed) ∖ exclude)."""
+        combined = (self.base | self.added) & ~self.removed
+        if exclude is not None:
+            combined &= ~exclude
+        self.mask = cutBelowPlanes(combined, ijk_to_ras, planes)
         slicer.util.updateSegmentBinaryLabelmapFromArray(
             self.mask.astype(np.uint8), self.node, self.segmentId, self.case.ct)
         self.node.CreateClosedSurfaceRepresentation()

@@ -3,6 +3,7 @@ import importlib
 import sys
 import time
 import ctk
+import qt
 from typing import Optional
 
 # Fejlesztés: a modul újratöltésekor a Lib-et is töltsük újra (függőségi sorrendben).
@@ -65,6 +66,7 @@ PLANE_WIDGETS = {
 ALL_WIDGETS = ("IndexWidget", "TiltWidget", "FreeHandWidget") # Konkrét widgetek, amik a fenti dict-ben szerepelnek.
 REVIEW_STRUCTURES = ("lv", "rv", "la", "ra", "aorta", "pa")
 STAGE_STRUCTURES = {"lvAorta": ("lv", "aorta"), "rvPa": ("rv", "pa")}
+STRUCTURE_ORDER = ("lv", "rv", "la", "ra", "aorta", "pa", "myo")
 
 class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     logic: "SeptumAnnotatorLogic"
@@ -80,6 +82,8 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self._caseStart = None
         self._lastExportSeconds = None
         self._shownStage = None
+        self._structures3D = set()
+        self._structure3DBoxes = {}
         
         # Tárolja, hogy az adott kiáramlási síknál éppen melyik határ keresése folyik
         self._searching = {o: None for o in OUTFLOWS} # pl.: "lvAorta": None | "upper" | "lower"
@@ -148,6 +152,9 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         self.ui.startGrindButton.clicked.connect(self.onStartGrind)
         self.ui.generateSkeletonCheckBox.toggled.connect(self._onGenerateSkeletonToggled)
         self.ui.loadCaseButton.clicked.connect(self.onLoadCaseButton)
+        self.ui.structures3DOpacitySliderWidget.valueChanged.connect(
+            lambda *_: self._applyStructures3D()
+        )
         
         # Eseménykezelők bekötése (Seed)
         self.ui.seedStrategyComboBox.currentIndexChanged.connect(self._updateSeedControls)
@@ -464,6 +471,7 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
     def _loadCase(self, spec: CaseSpec) -> None:
         """Betölti az esetet, és alaphelyzetbe állítja a szekciókat. Hiba esetén kivételt dob."""
         self.logic.processCase(spec)
+        self._buildStructure3DCheckBoxes()
         self._shownStage = None
         self._initPlaneControls()
         self.ui.seedCollapsibleButton.enabled = True
@@ -628,11 +636,17 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         case, review = self.logic.case, stage == "review"
 
         display = case.segmentation.GetDisplayNode()
-        shown = REVIEW_STRUCTURES if review else STAGE_STRUCTURES[stage]
-        for name, segment_id in case.segment_ids.items():
-            visible = name in shown
-            display.SetSegmentVisibility(segment_id, visible)
-            display.SetSegmentVisibility3D(segment_id, visible and not review)
+        if review:
+            self._applyStructures3D()
+        else:
+            shown = STAGE_STRUCTURES[stage]
+            for name, segment_id in case.segment_ids.items():
+                visible = name in shown
+                display.SetSegmentVisibility(segment_id, visible)
+                display.SetSegmentVisibility3D(segment_id, visible)
+                display.SetSegmentOpacity3D(segment_id, 1.0)
+                display.SetSegmentVisibility2DFill(segment_id, True)
+                display.SetSegmentVisibility2DOutline(segment_id, True)
 
         for outflow, model in self.logic.scene.skeletonModels.items():
             model.GetDisplayNode().SetVisibility(outflow == stage)
@@ -647,6 +661,49 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
 
         self.ui.correctionCollapsibleButton.enabled = review
         self.ui.correctionCollapsibleButton.collapsed = not review
+
+    def _buildStructure3DCheckBoxes(self) -> None:
+        box = self.ui.structures3DGroupBox
+        layout = box.layout() or qt.QGridLayout(box)
+        for checkbox in self._structure3DBoxes.values():
+            layout.removeWidget(checkbox)
+            checkbox.deleteLater()
+        self._structure3DBoxes = {}
+        order = lambda name: (
+            STRUCTURE_ORDER.index(name)
+            if name in STRUCTURE_ORDER
+            else len(STRUCTURE_ORDER)
+        )
+        for index, name in enumerate(sorted(self.logic.case.segment_ids, key=order)):
+            checkbox = qt.QCheckBox(name)
+            checkbox.checked = name in self._structures3D
+            checkbox.toggled.connect(
+                lambda checked, structure=name: self.onStructure3DToggled(
+                    structure, checked
+                )
+            )
+            layout.addWidget(checkbox, index // 4, index % 4)
+            self._structure3DBoxes[name] = checkbox
+
+    def onStructure3DToggled(self, name: str, checked: bool) -> None:
+        (self._structures3D.add if checked else self._structures3D.discard)(name)
+        self._applyStructures3D()
+
+    def _applyStructures3D(self) -> None:
+        """Review szakaszban: 2D-ben a review-struktúrák, 3D-ben a kijelöltek látszanak."""
+        if self._shownStage != "review":
+            return
+        display = self.logic.case.segmentation.GetDisplayNode()
+        display.SetAllSegmentsOpacity2DFill(0.6)
+        opacity = self.ui.structures3DOpacitySliderWidget.value
+        for name, segment_id in self.logic.case.segment_ids.items():
+            in_2d = name in REVIEW_STRUCTURES
+            in_3d = name in self._structures3D
+            display.SetSegmentVisibility(segment_id, in_2d or in_3d)
+            display.SetSegmentVisibility2DFill(segment_id, in_2d)
+            display.SetSegmentVisibility2DOutline(segment_id, in_2d)
+            display.SetSegmentVisibility3D(segment_id, in_3d)
+            display.SetSegmentOpacity3D(segment_id, opacity)
 
     def onModeChanged(self, o):
         """A combo box változásának eseménykezelője"""
@@ -771,18 +828,20 @@ class SeptumAnnotatorWidget(ScriptedLoadableModuleWidget, VTKObservationMixin):
         ):
             return None
 
-        # Kézi szerkesztések érvényesítése
-        self.logic.septum.syncEdits()
-
         path = None
         temp_labelmap = None
         try:
             with slicer.util.tryWithErrorDisplay("Failed to export septum.", waitCursor=True):
+                self.logic.recutSeed()
                 temp_labelmap = slicer.mrmlScene.AddNewNodeByClass(
                     "vtkMRMLLabelMapVolumeNode", "temp_export"
                 )
-                slicer.modules.segmentations.logic().ExportVisibleSegmentsToLabelmapNode(
+                import vtk
+                segment_ids = vtk.vtkStringArray()
+                segment_ids.InsertNextValue(self.logic.septum.segmentId)
+                slicer.modules.segmentations.logic().ExportSegmentsToLabelmapNode(
                     self.logic.septum.node,
+                    segment_ids,
                     temp_labelmap,
                     self.logic.case.ct
                 )
@@ -856,8 +915,8 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         
         # Szegmensek megjelenítésének beállítása: 2D-ben 40% kitöltés, 60% kontúr, csak a kötelező struktúrák látszanak
         disp = self.case.segmentation.GetDisplayNode()
-        disp.SetAllSegmentsOpacity2DFill(0.4)
-        disp.SetAllSegmentsOpacity2DOutline(0.6)
+        disp.SetAllSegmentsOpacity2DFill(0.6)
+        disp.SetAllSegmentsOpacity2DOutline(0.9)
         disp.SetAllSegmentsVisibility(False)
         for name in REQUIRED_STRUCTURES:
             disp.SetSegmentVisibility(self.case.segment_ids[name], True)
@@ -917,7 +976,11 @@ class SeptumAnnotatorLogic(ScriptedLoadableModuleLogic):
         self.septum.syncEdits()
 
         planes = [p.plane for p in self.planes.values() if p.plane is not None]
-        self.septum.compose(self.case.ijkToRas(), planes)
+        self.septum.compose(
+            self.case.ijkToRas(),
+            planes,
+            exclude=self.case.chambers(),
+        )
 #
 # SeptumAnnotatorTest
 #
